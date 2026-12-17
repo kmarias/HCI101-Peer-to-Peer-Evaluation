@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HCI101 Peer Evaluation – Results</title>
+<meta name="robots" content="noindex">
+<script>
+/* Same web-app URL as in index.html. You can also paste it into the box on the page. */
+const API_URL = 'https://script.google.com/macros/s/AKfycbyLk7agYIl0UE9ngDMa2qxCEQW8Qe9kmtzcs5TP-XyzkHVyfHBE8hBCAKhh6g7AI0iPcQ/exec';
+</script>
+<script>try{var t=localStorage.getItem("hci-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero"><div class="wrap wide">
+  <small>HCI101 · Final Project · Instructor</small>
+  <h1>Peer Evaluation Results</h1>
+  <p>Each member's average is taken from their teammates' ratings on the 4 items. It is rounded to one decimal, then sets criterion 12: 4.5 or higher → 10 · 3.5–4.4 → 8 · 2.5–3.4 → 6 · below 2.5 → 4.</p>
+</div></header>
+
+<main class="wrap wide">
+  <section class="card no-print">
+    <div class="row" style="align-items:flex-end">
+      <label class="field">Web-app URL<input type="url" id="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
+      <label class="field" style="max-width:220px">Read key<input type="password" id="key" autocomplete="off"></label>
+      <button class="btn" id="load" type="button">Load results</button>
+    </div>
+    <p class="status" id="status" aria-live="polite"></p>
+    <div class="row" id="tools" hidden>
+      <button class="btn ghost small" id="refresh" type="button">↻ Refresh</button>
+      <label class="muted" style="font-size:.9rem;display:flex;gap:6px;align-items:center"><input type="checkbox" id="auto"> Refresh every 30 seconds</label>
+      <span style="flex:1"></span>
+      <button class="btn ghost small" id="csvSum" type="button">⬇️ Download summary CSV</button>
+      <button class="btn ghost small" id="csvRaw" type="button">⬇️ Download ratings CSV</button>
+      <button class="btn ghost small" id="slipsBtn" type="button">🖨️ Print access-code slips</button>
+    </div>
+  </section>
+
+  <div id="out"></div>
+  <div id="slipsHost" class="print-only"></div>
+</main>
+
+<button class="theme no-print" id="theme" type="button" aria-label="Switch light or dark mode">🌙</button>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const ITEMS = ['attendance', 'quality', 'deadlines', 'communication'];
+  let data = null, timer = null;
+
+  $('url').value = localStorage.getItem('hci101-peer-url') || API_URL;
+  $('key').value = sessionStorage.getItem('hci101-peer-key') || '';
+
+  const levelPts = a => { if (a == null) return null; const r = Math.round(a * 10) / 10; return r >= 4.5 ? 10 : r >= 3.5 ? 8 : r >= 2.5 ? 6 : 4; };
+  const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+
+  async function load() {
+    const url = $('url').value.trim(), key = $('key').value;
+    if (!url || !key) { $('status').className = 'status no'; $('status').textContent = 'Enter the web-app URL and the read key.'; return; }
+    localStorage.setItem('hci101-peer-url', url); sessionStorage.setItem('hci101-peer-key', key);
+    $('status').className = 'status'; $('status').textContent = 'Loading…';
+    try {
+      const j = await (await fetch(url + (url.includes('?') ? '&' : '?') + 'action=results&key=' + encodeURIComponent(key))).json();
+      if (!j.ok) throw new Error(j.error);
+      data = j; render();
+      $('tools').hidden = false;
+      $('status').className = 'status ok';
+      $('status').textContent = '✓ Updated ' + new Date().toLocaleTimeString() + (j.accepting ? '' : ' · the form is closed');
+    } catch (e) { $('status').className = 'status no'; $('status').textContent = 'Could not load: ' + (e.message || e); }
+  }
+
+  function compute() {
+    return data.teams.map(t => {
+      const subs = data.submissions.filter(s => s.team === t.id && t.members.indexOf(s.evaluator) >= 0);
+      const members = t.members.map(m => {
+        const per = { attendance: [], quality: [], deadlines: [], communication: [] }, avgs = [], shares = [];
+        let low = false;
+        subs.forEach(s => {
+          if (s.evaluator === m) return;
+          const r = s.ratings.find(x => x.member === m); if (!r) return;
+          const v = ITEMS.map(k => Number(r[k]));
+          ITEMS.forEach((k, i) => per[k].push(v[i]));
+          avgs.push(mean(v));
+          if (v.some(x => x <= 2)) low = true;
+          if (r.share !== '' && r.share != null) shares.push(Number(r.share));
+        });
+        const avg = mean(avgs);
+        return { name: m, raters: avgs.length, avg, pts: levelPts(avg), per: ITEMS.map(k => mean(per[k])), share: mean(shares), low,
+          submitted: subs.find(s => s.evaluator === m) || null };
+      });
+      return { t, subs, members };
+    });
+  }
+
+  function f(v, d) { return v == null ? '<span class="muted">—</span>' : v.toFixed(d); }
+
+  function render() {
+    const res = compute();
+    const total = res.reduce((a, r) => a + r.members.length, 0);
+    const done = res.reduce((a, r) => a + r.members.filter(m => m.submitted).length, 0);
+    const notYet = res.flatMap(r => r.members.filter(m => !m.submitted).map(m => esc(m.name) + ' <span class="muted">(' + esc(r.t.project) + ')</span>'));
+    $('out').innerHTML =
+      '<section class="card"><h2>' + done + ' of ' + total + ' students have submitted</h2>' +
+      (notYet.length ? '<p class="hint"><b>Not yet:</b> ' + notYet.join(' · ') + '</p>' : '<p class="status ok">Everyone has submitted.</p>') + '</section>' +
+      '<section class="card"><div class="tbl"><table><thead><tr><th>Member</th><th class="n">Rated by</th><th class="n">Attend.</th><th class="n">Quality</th><th class="n">Deadlines</th><th class="n">Comm.</th><th class="n">Average</th><th class="n">Pts /10</th><th class="n">Share</th><th>Notes</th></tr></thead><tbody>' +
+      res.map(r => '<tr class="team"><td colspan="10">' + esc(r.t.project) + ' <span class="muted" style="font-weight:400">· ' + esc(r.t.team) + ' · ' + r.subs.length + ' of ' + r.t.members.length + ' forms in</span></td></tr>' +
+        r.members.map(m => '<tr><td>' + esc(m.name) + '</td><td class="n">' + m.raters + ' / ' + (r.t.members.length - 1) + '</td>' +
+          m.per.map(v => '<td class="n">' + f(v, 2) + '</td>').join('') +
+          '<td class="n"><b>' + f(m.avg, 2) + '</b></td><td class="n pts">' + (m.pts == null ? '<span class="muted">—</span>' : m.pts) + '</td>' +
+          '<td class="n">' + (m.share == null ? '<span class="muted">—</span>' : Math.round(m.share) + '%') + '</td>' +
+          '<td>' + [m.low ? '<span class="flag">got a 1 or 2</span>' : '', !m.submitted ? '<span class="muted">own form not in</span>' : '',
+            m.raters && m.raters < r.t.members.length - 1 ? '<span class="muted">waiting for ' + (r.t.members.length - 1 - m.raters) + ' rating(s)</span>' : ''].filter(Boolean).join('<br>') + '</td></tr>').join('')).join('') +
+      '</tbody></table></div></section>' +
+      '<section class="card"><h2>Comments <span class="flag" style="font-size:.8rem">Confidential</span></h2>' +
+      (res.some(r => r.subs.some(s => s.comments)) ? res.map(r => {
+        const c = r.subs.filter(s => s.comments);
+        return c.length ? '<h3 style="margin:14px 0 4px;font-size:1rem">' + esc(r.t.project) + '</h3><ul>' + c.map(s => '<li><b>' + esc(s.evaluator) + '</b> <span class="muted">(' + new Date(s.at).toLocaleString() + ')</span>: ' + esc(s.comments) + '</li>').join('') + '</ul>' : '';
+      }).join('') : '<p class="hint">No comments yet.</p>') + '</section>';
+  }
+
+  /* ---------- downloads ---------- */
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  function download(name, rows) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['﻿' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }));
+    a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  $('csvSum').onclick = () => {
+    const rows = [['team_id', 'project', 'member', 'rated_by', 'attendance_avg', 'quality_avg', 'deadlines_avg', 'communication_avg', 'average', 'criterion12_points', 'share_avg', 'got_1_or_2', 'submitted_own_form']];
+    compute().forEach(r => r.members.forEach(m => rows.push([r.t.id, r.t.project, m.name, m.raters, ...m.per.map(v => v == null ? '' : v.toFixed(2)),
+      m.avg == null ? '' : m.avg.toFixed(2), m.pts, m.share == null ? '' : Math.round(m.share), m.low ? 'yes' : 'no', m.submitted ? 'yes' : 'no'])));
+    download('HCI101_Peer_Evaluation_Summary.csv', rows);
+  };
+  // One row per rating. The scoring system can import this file ("Import peer CSV").
+  $('csvRaw').onclick = () => {
+    const rows = [['team_id', 'project', 'evaluator', 'member', 'attendance', 'quality', 'deadlines', 'communication', 'share', 'comments', 'submitted_at']];
+    data.submissions.forEach(s => {
+      const t = data.teams.find(x => x.id === s.team);
+      s.ratings.forEach(r => rows.push([s.team, t ? t.project : '', s.evaluator, r.member, r.attendance, r.quality, r.deadlines, r.communication, r.share, s.comments, s.at]));
+    });
+    download('HCI101_Peer_Evaluation_Ratings.csv', rows);
+  };
+
+  /* ---------- access-code slips ---------- */
+  $('slipsBtn').onclick = () => {
+    if (!data.codes) { alert('Access codes are turned off (REQUIRE_CODES = false in Code.gs).'); return; }
+    const formUrl = location.href.replace(/results\.html.*$/, '');
+    $('slipsHost').innerHTML = '<div class="slips">' + data.teams.flatMap(t => t.members.map(m =>
+      '<div class="slip"><small>HCI101 Peer Evaluation · ' + esc(t.project) + '</small><b>' + esc(m) + '</b><div class="c">' + esc(data.codes[t.id + '|' + m]) + '</div><small>' + esc(formUrl) + '</small><small>Keep this code private.</small></div>')).join('') + '</div>';
+    document.body.classList.add('print-slips');
+    const done = () => { document.body.classList.remove('print-slips'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+    setTimeout(done, 1500);
+  };
+
+  $('load').onclick = load;
+  $('refresh').onclick = load;
+  $('key').addEventListener('keydown', e => { if (e.key === 'Enter') load(); });
+  $('auto').onchange = () => { clearInterval(timer); if ($('auto').checked) timer = setInterval(load, 30000); };
+  if ($('url').value && $('key').value) load();
+
+  const dark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  const icon = () => { $('theme').textContent = dark() ? '☀️' : '🌙'; };
+  $('theme').onclick = () => { const t = dark() ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('hci-theme', t); } catch (e) { } icon(); };
+  icon();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HCI101 Peer Evaluation</title>
+<script>
+/* Paste the Google Apps Script web-app URL here (it ends in /exec). See google-apps-script/README.md. */
+const API_URL = 'https://script.google.com/macros/s/AKfycbyLk7agYIl0UE9ngDMa2qxCEQW8Qe9kmtzcs5TP-XyzkHVyfHBE8hBCAKhh6g7AI0iPcQ/exec';
+</script>
+<script>try{var t=localStorage.getItem("hci-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero"><div class="wrap">
+  <small>HCI101 · Final Project</small>
+  <h1>Peer Evaluation</h1>
+  <p>Rate each of your teammates. Do not rate yourself. Your ratings go only to your instructor. Your teammates will never see them.</p>
+</div></header>
+
+<main class="wrap">
+
+  <!-- step 1: who are you -->
+  <section class="card" id="stepWho">
+    <div class="steps"><span class="on">1 · Who you are</span><span>2 · Rate teammates</span><span>3 · Done</span></div>
+    <p class="status" id="loadStatus">Loading the class list…</p>
+
+    <div id="whoForm" hidden>
+      <h2>Your team</h2>
+      <div class="choices" id="teamChoices" role="radiogroup" aria-label="Your team"></div>
+
+      <div id="nameBlock" hidden>
+        <h2>Your name</h2>
+        <div class="choices" id="nameChoices" role="radiogroup" aria-label="Your name"></div>
+      </div>
+
+      <div id="codeBlock" hidden>
+        <h2><label for="code">Your access code</label></h2>
+        <p class="hint">The 6-character code on the slip from your instructor. It proves the form is really from you.</p>
+        <input id="code" class="code-in" type="text" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. K7MQ2X">
+      </div>
+
+      <p class="status no" id="whoError" role="alert"></p>
+      <button class="btn big" id="toRate" type="button" disabled>Continue</button>
+    </div>
+  </section>
+
+  <!-- step 2: ratings -->
+  <section class="card" id="stepRate" hidden>
+    <div class="steps"><span class="done">1 · Who you are</span><span class="on">2 · Rate teammates</span><span>3 · Done</span></div>
+    <p class="me" id="meLine"></p>
+    <p class="callout" id="prevNote" hidden></p>
+
+    <div class="scale" aria-hidden="true">
+      <span><b>5</b> Excellent</span><span><b>4</b> Good</span><span><b>3</b> Fair</span><span><b>2</b> Needs work</span><span><b>1</b> Poor</span>
+    </div>
+
+    <div id="mates"></div>
+
+    <div class="mate">
+      <h3><label for="comments">Comments</label> <span class="req" id="commentReq" hidden>Required: you gave a rating of 1 or 2</span></h3>
+      <p class="hint">Explain any low rating with specific examples. You may also mention who did great work.</p>
+      <textarea id="comments" rows="5" maxlength="3000"></textarea>
+    </div>
+
+    <p class="status no" id="rateError" role="alert"></p>
+    <div class="row">
+      <button class="btn ghost" id="back" type="button">← Back</button>
+      <button class="btn big" id="submit" type="button">Submit my evaluation</button>
+    </div>
+  </section>
+
+  <!-- step 3: done -->
+  <section class="card" id="stepDone" hidden>
+    <div class="steps"><span class="done">1 · Who you are</span><span class="done">2 · Rate teammates</span><span class="on">3 · Done</span></div>
+    <div class="done-box">
+      <div class="check">✓</div>
+      <h2>Thank you. Your evaluation was submitted.</h2>
+      <p id="doneLine"></p>
+      <p class="hint">Changed your mind? Open this page again and submit a new one before the form closes. Only your latest submission counts.</p>
+    </div>
+  </section>
+
+</main>
+
+<button class="theme" id="theme" type="button" aria-label="Switch light or dark mode">🌙</button>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const api = new URLSearchParams(location.search).get('api') || API_URL;
+  const ITEMS = [['attendance', 'Attended and participated'], ['quality', 'Quality of work'], ['deadlines', 'Met deadlines'], ['communication', 'Communication and cooperation']];
+  let roster = null, team = null, me = null, requireCodes = true;
+  let ratings = {};
+
+  async function get(params) {
+    const r = await fetch(api + (api.includes('?') ? '&' : '?') + new URLSearchParams(params));
+    return r.json();
+  }
+
+  /* ---------- step 1 ---------- */
+  async function init() {
+    if (!api) { $('loadStatus').textContent = 'This form is not connected yet. Tell your instructor (API_URL is empty).'; $('loadStatus').className = 'status no'; return; }
+    try {
+      const j = await get({ action: 'roster' });
+      if (!j.ok) throw new Error(j.error);
+      roster = j.teams; requireCodes = j.requireCodes;
+      if (!j.accepting) { $('loadStatus').textContent = 'The peer evaluation form is closed.'; $('loadStatus').className = 'status no'; return; }
+      $('loadStatus').hidden = true; $('whoForm').hidden = false;
+      $('teamChoices').innerHTML = roster.map(t => '<button type="button" role="radio" aria-checked="false" data-team="' + t.id + '"><b>' + esc(t.project) + '</b><small>' + esc(t.team) + '</small></button>').join('');
+      $('teamChoices').querySelectorAll('button').forEach(b => b.onclick = () => pickTeam(b.dataset.team));
+    } catch (e) {
+      $('loadStatus').textContent = 'Could not load the class list. Check your internet connection and reload the page.';
+      $('loadStatus').className = 'status no';
+    }
+  }
+  function pickTeam(id) {
+    team = roster.find(t => t.id === id); me = null; ratings = {};
+    radio($('teamChoices'), 'data-team', id);
+    $('nameChoices').innerHTML = team.members.map(m => '<button type="button" role="radio" aria-checked="false" data-name="' + esc(m) + '">' + esc(m) + '</button>').join('');
+    $('nameChoices').querySelectorAll('button').forEach(b => b.onclick = () => pickName(b.dataset.name));
+    $('nameBlock').hidden = false; $('codeBlock').hidden = true; $('whoError').textContent = '';
+    update();
+    $('nameBlock').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  function pickName(n) {
+    me = n; radio($('nameChoices'), 'data-name', n);
+    $('codeBlock').hidden = !requireCodes; $('whoError').textContent = '';
+    update();
+    if (requireCodes) $('code').focus();
+  }
+  function radio(box, attr, val) { box.querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', b.getAttribute(attr) === val)); }
+  function update() { $('toRate').disabled = !(team && me && (!requireCodes || $('code').value.replace(/[^a-z0-9]/gi, '').length >= 6)); }
+  $('code').addEventListener('input', () => { $('code').value = $('code').value.toUpperCase(); $('whoError').textContent = ''; update(); });
+  $('code').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('toRate').disabled) $('toRate').click(); });
+
+  $('toRate').onclick = async () => {
+    const b = $('toRate'); b.disabled = true; b.textContent = 'Checking…';
+    try {
+      const j = await get({ action: 'verify', team: team.id, name: me, code: $('code').value });
+      if (!j.ok) { $('whoError').textContent = j.error; return; }
+      $('prevNote').hidden = !j.submittedAt;
+      if (j.submittedAt) $('prevNote').textContent = 'You already submitted on ' + new Date(j.submittedAt).toLocaleString() + '. Submitting again replaces your earlier ratings.';
+      showRate();
+    } catch (e) { $('whoError').textContent = 'Could not connect. Check your internet connection and try again.'; }
+    finally { b.textContent = 'Continue'; update(); }
+  };
+
+  /* ---------- step 2 ---------- */
+  function showRate() {
+    const mates = team.members.filter(m => m !== me);
+    const keep = {}; mates.forEach(m => { keep[m] = ratings[m] || {}; }); ratings = keep; // same order as the cards
+    $('meLine').innerHTML = 'You are <b>' + esc(me) + '</b> · ' + esc(team.project) + ' · rating ' + mates.length + ' teammate' + (mates.length === 1 ? '' : 's');
+    $('mates').innerHTML = mates.map((m, i) => '<div class="mate" data-m="' + esc(m) + '"><h3>' + esc(m) + ' <span class="avg" id="avg' + i + '"></span></h3>' +
+      ITEMS.map(([k, label]) => '<div class="item"><span class="lbl" id="l' + i + k + '">' + label + '</span><div class="seg" role="radiogroup" aria-labelledby="l' + i + k + '">' +
+        [1, 2, 3, 4, 5].map(v => '<button type="button" role="radio" aria-checked="' + (ratings[m][k] === v) + '" data-k="' + k + '" data-v="' + v + '" aria-label="' + v + '">' + v + '</button>').join('') + '</div></div>').join('') +
+      '<div class="item"><label class="lbl" for="sh' + i + '">Estimated share of the whole project\'s work</label><span class="pct"><input type="number" id="sh' + i + '" min="0" max="100" step="1" inputmode="numeric" value="' + (ratings[m].share != null ? ratings[m].share : '') + '"> %</span></div>' +
+      '</div>').join('');
+    $('mates').querySelectorAll('.mate').forEach((card, i) => {
+      const m = card.dataset.m;
+      card.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
+        ratings[m][b.dataset.k] = +b.dataset.v;
+        card.querySelectorAll('.seg button[data-k="' + b.dataset.k + '"]').forEach(x => x.setAttribute('aria-checked', x === b));
+        card.classList.remove('missing'); refresh();
+      });
+      $('sh' + i).oninput = e => { ratings[m].share = e.target.value === '' ? null : +e.target.value; card.classList.remove('missing'); };
+    });
+    $('stepWho').hidden = true; $('stepRate').hidden = false; refresh();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function refresh() {
+    let low = false;
+    Object.keys(ratings).forEach((m, i) => {
+      const r = ratings[m], vals = ITEMS.map(([k]) => r[k]).filter(Boolean);
+      if (vals.some(v => v <= 2)) low = true;
+      const el = $('avg' + i); if (el) el.textContent = vals.length === 4 ? 'average ' + (vals.reduce((a, b) => a + b, 0) / 4).toFixed(2) : vals.length + ' of 4 rated';
+    });
+    $('commentReq').hidden = !low;
+    return low;
+  }
+  $('back').onclick = () => { $('stepRate').hidden = true; $('stepWho').hidden = false; };
+
+  $('submit').onclick = async () => {
+    const err = $('rateError'); err.textContent = '';
+    const mates = Object.keys(ratings);
+    let firstBad = null;
+    mates.forEach(m => {
+      const r = ratings[m], ok = ITEMS.every(([k]) => r[k] >= 1) && r.share != null && r.share >= 0 && r.share <= 100;
+      const card = $('mates').querySelector('.mate[data-m="' + CSS.escape(m) + '"]');
+      card.classList.toggle('missing', !ok);
+      if (!ok && !firstBad) firstBad = card;
+    });
+    if (firstBad) { err.textContent = 'Give all 4 ratings and a share of work (0–100%) for every teammate. Missing items are marked in red.'; firstBad.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    const comments = $('comments').value.trim();
+    if (refresh() && comments.length < 10) { err.textContent = 'Please write a comment explaining the rating of 1 or 2.'; $('comments').focus(); return; }
+
+    const b = $('submit'); b.disabled = true; b.textContent = 'Submitting…';
+    try {
+      const body = { type: 'submit', team: team.id, evaluator: me, code: $('code').value, comments,
+        ratings: mates.map(m => Object.assign({ member: m }, ratings[m])) };
+      const r = await fetch(api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!j.ok) { err.textContent = j.error || 'The form was not accepted.'; return; }
+      $('doneLine').textContent = 'Submitted by ' + me + ' (' + team.project + ') on ' + new Date(j.at).toLocaleString() + '.';
+      $('stepRate').hidden = true; $('stepDone').hidden = false; window.scrollTo({ top: 0 });
+    } catch (e) {
+      err.textContent = 'Could not submit. Check your internet connection and press Submit again. Your ratings are still here.';
+    } finally { b.disabled = false; b.textContent = 'Submit my evaluation'; }
+  };
+
+  /* ---------- theme ---------- */
+  const dark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  const icon = () => { $('theme').textContent = dark() ? '☀️' : '🌙'; };
+  $('theme').onclick = () => { const t = dark() ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('hci-theme', t); } catch (e) { } icon(); };
+  icon();
+  init();
+})();
+</script>
+</body>
+</html>
